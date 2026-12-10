@@ -23,17 +23,24 @@ The boundary is a polygon: corners in order along the edge of the map. With fewe
 1. Join the server and type `boundary players` in the **server console** to see your id.
 2. `boundary setup <id>`: you may now use `/boundary` in game until you disconnect. This does **not** let
    you through the wall.
-3. Fly along the edge of the map and type `/boundary point` at every corner. While you build, the walls are
-   red and visible and the safety net is paused. Corners may sit a bit outside the map: the point is that
+3. `/boundary build`, `/boundary clear`, then fly along the edge of the map and type `/boundary point` at
+   every corner. You edit a **draft**: the walls show it in red, and the boundary is paused for everyone
+   until `done` or `cancel`. Corners may sit a bit outside the map: the point is that
    nobody can fly kilometres into the void.
-4. `/boundary done`: the boundary is saved and switched on.
+4. `/boundary done`: the draft becomes the active boundary and is switched on.
+
+## Restarts
+The active corners are in `data\p934-boundary.json`, so after a resource restart or a full server restart the
+boundary is on again at once (no command needed); in the log: `boundary active: N corners, M wall pieces`.
+A restart in the middle of a build comes back with the **last finished** boundary switched on; the draft is
+kept, `build` continues it and `cancel` throws it away.
 
 | Command (console: `boundary ...`, in game: `/boundary ...`) | |
 |---|---|
 | `status` | Shows whether the boundary is on, plus all corners. |
 | `point` (console: `point <id>`) | Adds the current position as a corner. |
-| `undo` / `clear` | Removes the last corner / all corners. |
-| `build` / `done` | Build mode on / save and switch on. |
+| `undo` / `clear` | Removes the last / all corners of the draft (build mode only). |
+| `build` / `done` / `cancel` | Start or continue a draft / make it the active boundary / discard it. |
 | `show [seconds]` | Makes the walls visible for a while (default 60 s). |
 | `setup <id>`, `players` | Console only. |
 

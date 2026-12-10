@@ -1,6 +1,6 @@
 {
   "name": "p934-boundary",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "author": "Platform 9 3/4",
   "description": "Invisible wall around the playable map. Nobody gets past it, not even with no-clip. Standalone.",
   "license": "UNLICENSED",

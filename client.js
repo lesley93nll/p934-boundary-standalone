@@ -85,7 +85,11 @@
     quiet(() => LocalPlayer.resetFall());
     if (noclip && noclipResource) quiet(() => Events.emitTo(noclipResource, "hmp-admin:noclip", JSON.stringify(noclip)));
     const now = Date.now();
-    if (now - notified > 5000) { notified = now; quiet(() => Game.notify("You have reached the edge of the map.")); }
+    if (now - notified > 5000) {
+      notified = now;
+      quiet(() => Game.notify("You have reached the edge of the map."));
+      quiet(() => Events.emitServer(`${RES}:pushed`, JSON.stringify({ x: Math.round(pos.x), y: Math.round(pos.y), z: Math.round(pos.z) })));
+    }
   }
 
   function check() {

@@ -31,7 +31,8 @@
   // ------------------------------------------------------------------ settings
   const DEFAULTS = {
     areaId: "Overland",          // map the boundary applies to (dungeons and other maps have their own coordinates)
-    corners: [],                 // [{ x, y }] in cm, in order along the edge
+    corners: [],                 // [{ x, y }] in cm, in order along the edge: the ACTIVE boundary
+    draft: [],                   // corners of an unfinished build; only replaces corners on "done"
     minZ: -300000,               // bottom of the wall (cm)
     maxZ: 300000,                // top of the wall (cm), high enough for brooms
     wallThickness: 300,          // wall thickness (cm)
@@ -65,7 +66,9 @@
         const raw = JSON.parse(fs.readFileSync(file, "utf8"));
         const s = { ...DEFAULTS };
         for (const k of Object.keys(DEFAULTS)) if (k in raw && typeof raw[k] === typeof DEFAULTS[k]) s[k] = raw[k];
-        s.corners = Array.isArray(raw.corners) ? raw.corners.filter(okPoint).map((p) => ({ x: Math.round(+p.x), y: Math.round(+p.y) })) : [];
+        const pts = (a) => Array.isArray(a) ? a.filter(okPoint).map((p) => ({ x: Math.round(+p.x), y: Math.round(+p.y) })) : [];
+        s.corners = pts(raw.corners);
+        s.draft = pts(raw.draft);
         s.streamRange = Math.min(200000, Math.max(100, s.streamRange));
         s.segmentLength = Math.max(1000, s.segmentLength);
         if (s.maxZ <= s.minZ) { s.minZ = DEFAULTS.minZ; s.maxZ = DEFAULTS.maxZ; }
@@ -75,7 +78,7 @@
         if (e && e.code !== "ENOENT") warn(`could not read ${path.basename(file)}, using defaults: ${e.message}`);
       }
     }
-    return { ...DEFAULTS, corners: [] };
+    return { ...DEFAULTS, corners: [], draft: [] };
   }
 
   function saveSettings(s = S) {
@@ -88,7 +91,8 @@
   }
 
   // ------------------------------------------------------------------ geometry (x/y only)
-  const corners = () => S.corners;
+  const corners = () => S.corners;                          // the active boundary
+  const wallCorners = () => (buildMode ? S.draft : S.corners); // what the walls show right now
   const isActive = () => !buildMode && S.corners.length >= 3;
 
   function inside(pt, poly) {
@@ -153,7 +157,7 @@
 
   function buildWalls() {
     clearWalls();
-    const poly = corners();
+    const poly = wallCorners();
     if (poly.length >= 3) {
       const height = S.maxZ - S.minZ;
       const midZ = (S.maxZ + S.minZ) / 2;
@@ -258,16 +262,20 @@
   function status() {
     const poly = corners();
     return [
-      `boundary: ${isActive() ? "ON" : buildMode ? "BUILD MODE (safety net paused)" : "OFF (fewer than 3 corners)"}`,
-      `corners: ${poly.length}, wall pieces: ${walls.length}, map: ${S.areaId || "all"}`,
+      `boundary: ${isActive() ? "ON" : buildMode ? "BUILD MODE (boundary paused for everyone until done or cancel)" : "OFF (fewer than 3 corners)"}`,
+      `active corners: ${poly.length}, wall pieces: ${walls.length}, map: ${S.areaId || "all"}`,
       ...poly.map((p, i) => `  ${i + 1}: x ${p.x}  y ${p.y}`),
+      ...(S.draft.length ? [`unfinished draft: ${S.draft.length} corners (build to continue, cancel to discard)`] : []),
     ];
   }
 
-  function setBuildMode(on) {
-    if (buildMode === on) return;
-    buildMode = on;
-    buildWalls();
+  // Build mode edits a draft. The active boundary in corners only changes on "done", so a restart
+  // halfway through a build always comes back with the last finished boundary, switched on.
+  function startBuild() {
+    if (!S.draft.length) S.draft = S.corners.map((p) => ({ ...p }));
+    saveSettings();
+    if (!buildMode) { buildMode = true; buildWalls(); }
+    return `Build mode on: draft with ${S.draft.length} corners shown in red, boundary paused for everyone. Finish with: done (or cancel)`;
   }
 
   function addCorner(player) {
@@ -275,22 +283,40 @@
     if (!pos) return "No position available.";
     const loc = quiet(() => player.location(), null);
     if (S.areaId && (!loc || loc.areaId !== S.areaId)) return `You are not on ${S.areaId}.`;
-    S.corners = [...S.corners, { x: Math.round(pos.x), y: Math.round(pos.y) }];
+    buildMode = true; // "point" outside build mode starts a new draft (or continues a saved one)
+    S.draft = [...S.draft, { x: Math.round(pos.x), y: Math.round(pos.y) }];
     saveSettings();
-    buildMode = true;
     buildWalls();
-    return `Corner ${S.corners.length} added (x ${Math.round(pos.x)}, y ${Math.round(pos.y)}).`;
+    return `Draft corner ${S.draft.length} added (x ${Math.round(pos.x)}, y ${Math.round(pos.y)}).`;
+  }
+
+  function editDraft(fn, text) {
+    if (!buildMode) return "Not in build mode. Start with: build";
+    S.draft = fn(S.draft);
+    saveSettings();
+    buildWalls();
+    return text();
   }
 
   function finish() {
-    const poly = corners();
+    if (!buildMode) return "Not in build mode; the active boundary is unchanged.";
+    const poly = S.draft;
     if (poly.length < 3) return "At least 3 corners are needed.";
     if (edgesCross(poly)) return "The edges cross each other. Record the corners in order along the edge (use undo or clear).";
+    S.corners = poly.map((p) => ({ ...p }));
+    S.draft = [];
     saveSettings();
     buildMode = false;
     const n = buildWalls();
     checkPlayers();
-    return `Boundary active: ${poly.length} corners, ${n} wall pieces. Anyone outside is moved back inside.`;
+    return `Boundary active: ${S.corners.length} corners, ${n} wall pieces. Anyone outside is moved back inside.`;
+  }
+
+  function cancel() {
+    S.draft = [];
+    saveSettings();
+    if (buildMode) { buildMode = false; buildWalls(); checkPlayers(); }
+    return `Draft discarded. Active boundary: ${S.corners.length} corners (${isActive() ? "ON" : "OFF"}).`;
   }
 
   function show(seconds) {
@@ -302,19 +328,20 @@
     return `Walls visible for ${sec} s.`;
   }
 
-  const HELP = "commands: status | build | point | undo | clear | done | show [seconds]";
+  const HELP = "commands: status | build | point | undo | clear | done | cancel | show [seconds]";
 
   function command(args, player) {
     switch (String(args[0] || "help").toLowerCase()) {
       case "status": return status();
-      case "build": setBuildMode(true); return "Build mode on: walls visible (red), safety net paused. Finish with: done";
+      case "build": return startBuild();
       case "point": {
         const target = player || quiet(() => PlayerManager.getById(Number(args[1])), null);
         return target ? addCorner(target) : "Usage: boundary point <player id>";
       }
-      case "undo": S.corners = S.corners.slice(0, -1); saveSettings(); buildWalls(); return `Last corner removed, ${S.corners.length} left.`;
-      case "clear": S.corners = []; saveSettings(); buildMode = true; buildWalls(); return "All corners cleared. Build mode on.";
+      case "undo": return editDraft((d) => d.slice(0, -1), () => `Last draft corner removed, ${S.draft.length} left.`);
+      case "clear": return editDraft(() => [], () => "Draft cleared. Add corners with: point");
       case "done": return finish();
+      case "cancel": return cancel();
       case "show": return show(args[1]);
       default:
         return [...status(), HELP, ...(player ? [] : ["console only: boundary setup <player id> | boundary players"])];
@@ -355,6 +382,18 @@
 
   Events.onClient(`${RES}:ready`, (player) => sendZone(player, onMapOf(quiet(() => player.location(), null)), true));
 
+  // client.js reports (at most every 5 s per player) that it held someone at the edge: proof in the log.
+  const lastPushLog = new Map();
+  Events.onClient(`${RES}:pushed`, (player, raw) => {
+    const now = Date.now();
+    if (now - (lastPushLog.get(player.id) || 0) < 4000) return; // a modified client cannot flood the log
+    lastPushLog.set(player.id, now);
+    let d = {};
+    try { d = typeof raw === "string" ? JSON.parse(raw) : raw || {}; } catch (_) {}
+    const xy = Number.isFinite(d.x) && Number.isFinite(d.y) ? ` near x ${d.x} y ${d.y}` : "";
+    log(`${nameOf(player)} reached the edge${xy} and was held inside`);
+  });
+
   Events.on("playerTeleportCompleted", (player, requestId, status) => {
     if (status === 0 || !cooldown.has(player.id)) return;
     cooldown.set(player.id, Date.now() + S.retryAfterFailMs); // overridden (e.g. by no-clip): client.js handles it
@@ -364,6 +403,7 @@
     setupPlayers.delete(player.id);
     cooldown.delete(player.id);
     sent.delete(player.id);
+    lastPushLog.delete(player.id);
   });
 
   // ------------------------------------------------------------------ start and stop
